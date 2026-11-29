@@ -23,7 +23,7 @@ try:
     from src.utils.common import read_feather
 except ModuleNotFoundError:
     # Allow direct execution of this file (python path/to/script.py)
-    project_root = Path(__file__).resolve().parents[2]
+    project_root = Path(__file__).resolve().parents[1]
     if str(project_root) not in sys.path:
         sys.path.insert(0, str(project_root))
     from src.data.hierarchical_graph_construction import build_hierarchical_graph
@@ -118,8 +118,9 @@ def build_one(peak_file, signal_file, out_file, config, ionization_mode, eic_ext
                 "n_edges": edge_index.shape[1],
                 "ionization_mode": ionization_mode,
             },
-            str(out_file),
+            str(out_file) + ".part",
         )
+        os.replace(str(out_file) + ".part", str(out_file))   # a job killed while writing leaves no truncated graph under the final name
         if config:
             save_config_metadata(out_file, config, ['graph', 'thresholds'])
         log_fn(f"Saved: {out_file}")

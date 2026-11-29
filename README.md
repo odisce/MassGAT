@@ -182,7 +182,7 @@ To retrain MassGAT on custom or synthetic data, first generate synthetic trainin
     python scripts/train.py --synthetic_path synthetic_dataset --real_path data/labelled_components --num_epochs 15 --seed 42
     ```
 
-    Trained weights are saved to the `weights/` directory, named after the ionization `--mode` used during data generation (e.g. `model_positive.pth`, `model_negative.pth`) — matching the files you'd point `predict.py` at in Step 3 of the [Prediction](#prediction) section above.
+    Trained weights are saved to the `weights/` directory as `model_<id>_<date>_<time>.pth` (`<id>`: first 8 characters of the SHA-256 of the model configuration); rename the file (e.g. `model_positive.pth`) and point `predict.py` at it as in Step 3 of the [Prediction](#prediction) section above.
 
     **Settings of the released models.** The defaults above are those of the script, not those of the released weights. The weights in `weights/` were trained on 70% of the components (20% validation, 10% test) with Adam, a batch size of 64, hidden and embedding dimensions of 32 and 64, a weight decay of 1e-4 and the seed 42:
 

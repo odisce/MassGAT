@@ -6,6 +6,7 @@ import torch
 import argparse
 import glob
 import fnmatch
+import hashlib
 from datetime import datetime
 import os
 import time
@@ -25,7 +26,7 @@ def save_trained_model(model, config, metrics, description="", output_dir="weigh
     """Save model checkpoint and metadata to a timestamped .pth file."""
     os.makedirs(output_dir, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    model_id = hex(abs(hash(str(config))) % (16**8))[2:].zfill(8)
+    model_id = hashlib.sha256(str(config).encode()).hexdigest()[:8]   # same id for the same configuration (hash() changes per process)
     path = os.path.join(output_dir, f"model_{model_id}_{stamp}.pth")
     torch.save(
         {
@@ -235,7 +236,7 @@ def main(args):
             'total_loss': training_history['val_loss'][-1],
             'train_loss': training_history['train_loss'][-1],
             'val_loss': training_history['val_loss'][-1],
-            'epochs_trained': config['num_epochs'],
+            'epochs_trained': len(training_history['train_loss']),   # epochs run (early stopping), not the maximum asked
             'total_parameters': total_params
         }
 
@@ -270,7 +271,7 @@ def main(args):
         final_metrics = {
             "final_train_loss": training_history['train_loss'][-1],
             "final_val_loss": training_history['val_loss'][-1],
-            "total_epochs": config['num_epochs'],
+            "total_epochs": len(training_history['train_loss']),
             "total_parameters": total_params
         }
         log_training_metrics(final_metrics)
@@ -301,8 +302,8 @@ if __name__ == "__main__":
     parser.add_argument('--batch_size', type=int, default=64, help='Batch size')
     parser.add_argument('--hidden_dim', type=int, default=48, help='Hidden dimension')
     parser.add_argument('--embedding_dim', type=int, default=24, help='Embedding dimension')
-    parser.add_argument('--alpha', type=float, default=1.0, help='Weight for binary classification loss')
-    parser.add_argument('--beta', type=float, default=1.0, help='Weight for contrastive clustering loss')
+    parser.add_argument('--alpha', type=float, default=1.0, help='Weight of the component (graph) loss')
+    parser.add_argument('--beta', type=float, default=1.0, help='Weight of the peak (node) loss')
     parser.add_argument('--augmentation', type=str, default='none', 
                        choices=['none', 'node_drop', 'edge_drop', 'feature_noise', 'feature_mask', 'mixed'],
                        help='Augmentation strategy')
@@ -314,8 +315,9 @@ if __name__ == "__main__":
                         help='Folder(s) of labelled real components, in the same per-component .pt format as the synthetic data')
     parser.add_argument('--min_graphs', type=int, default=1000, help='Minimum number of components needed to train')
     parser.add_argument('--load_from_cache', action='store_true', default=False, help='Load data from cache if available')
-    parser.add_argument('--model_type', type=str, default='hierarchical', choices=['hierarchical', 'contrastive'], help='Type of model to train')
-    parser.add_argument('--model_choice', type=str, default='baseline', choices=['baseline', 'iterative', 'no_interaction'], help='GNN model choice')
+    parser.add_argument('--model_type', type=str, default='hierarchical', choices=['hierarchical'], help='Type of model to train (the former "contrastive" option was never implemented)')
+    parser.add_argument('--model_choice', type=str, default='baseline', choices=['baseline', 'iterative', 'no_interaction'],
+                        help='Not used (kept for older command lines; only recorded in MLflow)')
     parser.add_argument('--encoder_type', type=str, default='transformer', choices=['transformer', 'cnn'], help='Type of signal encoder to use')
     parser.add_argument('--block_type', type=str, default='gate', choices=['gate', 'gat', 'gcn'], help='Type of GNN block for ablation (gate, gat, gcn)')
     parser.add_argument('--zero_metadata_all_nodes', action='store_true', default=False, help='Zero out first 8 metadata features for all nodes')

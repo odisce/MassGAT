@@ -8,7 +8,6 @@ from pathlib import Path
 import pandas as pd
 import numpy as np
 import scipy.sparse as sp
-from tqdm import tqdm
 from src.models import MassGAT, IndependentPeakClassifier
 from src.data.loader import load_single_synthetic_file, load_mzml_file
 from src.data.single_loader import SinglePeakDataset, extract_peaks_from_pt
@@ -23,6 +22,50 @@ def _charge_states(graphs):
     roi = torch.cat([g.roi_values for g in graphs]).cpu().numpy()
     z2 = doubly_charged((x[:, 0] * 1000 + x[:, 6]).numpy(), (x[:, 1] * 1800).numpy(), torch.expm1(x[:, 2]).numpy())
     return dict.fromkeys(roi[z2].tolist(), 2)
+
+
+def _file_graphs(pt_files, data_type):
+    """(file name, its components) for each graph file, read one at a time."""
+    for pt_file in pt_files:
+        if data_type == 'real':
+            data, _ = load_mzml_file(pt_file)
+        else:
+            data, _ = load_single_synthetic_file(pt_file)
+            data = None if data is None else [data]
+        if data is not None:
+            yield os.path.basename(pt_file), data
+
+
+def _predict_files(trainer, file_graphs, batch_size=64):
+    """Yields (file name, components, predictions) file after file, so that only the files of the current batch are in memory.
+
+    The batches are cut in the concatenation of all the files, exactly as when every component was loaded first: the LayerNorm
+    of the model is computed over the whole batch, so the same cut gives the same probabilities. A batch may hold the end of one
+    file and the start of the next one; a file is yielded once all its components are predicted.
+    """
+    waiting = []   # [name, components, predictions] in file order
+    todo = []      # (entry of waiting, component) not yet predicted, in order
+
+    def run(chunk):
+        preds = trainer.predict([g for _, g in chunk], batch_size=len(chunk), keep_edges=False, verbose=False)
+        for k, (entry, _) in enumerate(chunk):
+            entry[2].append(preds[k])
+
+    def done():
+        while waiting and len(waiting[0][2]) == len(waiting[0][1]):
+            yield tuple(waiting.pop(0))
+
+    for name, graphs in file_graphs:
+        entry = [name, graphs, []]
+        waiting.append(entry)
+        todo.extend((entry, g) for g in graphs)
+        while len(todo) >= batch_size:
+            run(todo[:batch_size])
+            del todo[:batch_size]
+            yield from done()
+    if todo:
+        run(todo)
+    yield from done()
 
 
 def _validated_components(edge_index, valid_mask):
@@ -254,34 +297,6 @@ def main(args):
     annotate = (not skip_top_annotations) and data_type == 'real'
     file_modes = _ionization_modes(pt_files, args.ionization_mode) if annotate else {}
 
-    start_time = time.time()
-    # Load graphs
-    graphs = []
-    file_names = []
-    for pt_file in tqdm(pt_files, desc="Loading .pt files"):
-        if data_type == 'real':
-            data, _ = load_mzml_file(pt_file)
-            if data is not None:
-                graphs.extend(data)
-                file_names.extend([os.path.basename(pt_file)] * len(data))
-        else:
-            data, _ = load_single_synthetic_file(pt_file)
-            if data is not None:
-                graphs.append(data)
-                file_names.append(os.path.basename(pt_file))
-
-    print(f'Loaded {len(graphs)} graphs for prediction in {time.time() - start_time:.2f} seconds.')
-
-    # Create mapping for XCMS 'sample' ID
-    unique_files = list(dict.fromkeys(file_names))
-    file_to_sample_idx = {fname: idx + 1 for idx, fname in enumerate(unique_files)}
-
-    # Pre-load ROI mappings from ionshed feather files
-    file_to_roi_mapping = {}
-    if data_type == 'real' and ionshed_output_dir:
-        for fname in unique_files:
-            file_to_roi_mapping[fname] = _load_roi_mzmin_mzmax_mapping(ionshed_output_dir, fname)
-
     # Instantiate model
     model_kwargs = dict(
         num_features=72,
@@ -303,10 +318,10 @@ def main(args):
 
     # Create trainer
     trainer = ChroMSTrainer(model, device=str(device), model_type=model_type)
-    print(f'Running inference on {len(graphs)} graphs...')
-    inf_start = time.time()
-    predictions = trainer.predict(graphs, batch_size=64)
-    print(f'Inference completed in {time.time() - inf_start:.2f} seconds.')
+    # The files are read, predicted and written one after the other: only the files of the current batch of 64 components are
+    # in memory. The batches are cut as if all the components were loaded at once (same probabilities, see _predict_files).
+    start_time = time.time()
+    predicted_files = _predict_files(trainer, _file_graphs(pt_files, data_type), batch_size=64)
 
     # Stream CSV writes
     assembly_start = time.time()
@@ -317,15 +332,15 @@ def main(args):
                    'file_name', 'component_id', 'roi_id', 'node_prob', 'graph_prob'] + [f'top_annotation_{k+1}' for k in range(5)]
 
     n_meta_rows = 0
-    charges = {}
     t_annotations = 0.0
     t_metadata = 0.0
 
     # Setup output file handling
     if output_per_file:
         # One file per input file
-        file_writers = {}  
-        metadata_output_csv = None  
+        file_writers = {}
+        metadata_output_csv = None
+        meta_writer = None
     else:
         # Combined output file
         metadata_output_csv = str(target_tsv.with_name(f"{target_tsv.stem}_peaks.tsv"))
@@ -343,11 +358,17 @@ def main(args):
         all_probs_writer.writerow(['file_name', 'roi_id', 'node_prob'])
 
     try:
-        total_files = len(file_names)
-        assembly_log_every = max(1, total_files // 20)  # every 5%
-        for i, fname in enumerate(file_names):
-                pred = predictions.get(i, {})
-                data_obj = graphs[i]
+        n_files = 0
+        for fname, graphs, predictions in predicted_files:
+            if not graphs:   # file without component: no 'sample' number, as before
+                continue
+            n_files += 1
+            sample_idx = n_files
+            roi_mzmin_mzmax_map = (_load_roi_mzmin_mzmax_mapping(ionshed_output_dir, fname)
+                                   if data_type == 'real' and ionshed_output_dir else {})
+            charge_states = None
+            for i, data_obj in enumerate(graphs):
+                pred = predictions[i]
 
                 node_probs = pred.get('node_probs', None)
                 graph_probs = pred.get('graph_probs', None)
@@ -405,8 +426,8 @@ def main(args):
                             (fname, int(roi_ids[idx])): float(node_probs_arr[idx])
                             for idx in range(len(roi_ids))
                         }
-                        if fname not in charges:
-                            charges = {fname: _charge_states([g for g, f in zip(graphs, file_names) if f == fname])}
+                        if charge_states is None:
+                            charge_states = _charge_states(graphs)
 
                         for piece in _validated_components(edge_index_np[:, keep_edge], valid_mask):
                             if len(piece) > args.max_annotation_size:
@@ -424,7 +445,7 @@ def main(args):
                                 ionization_mode=file_modes[fname],
                                 ion_hypotheses='default',
                                 score_mode='explained',
-                                charge_states=charges[fname],
+                                charge_states=charge_states,
                                 plausibility=True,
                                 dimer_after_loss=False,
                             )
@@ -435,9 +456,8 @@ def main(args):
                         print(f"Annotation error in component {component_id}: {e}")
                     t_annotations += time.perf_counter() - ann_start
 
-                if meta_writer is not None:
+                if output_per_file or meta_writer is not None:
                     meta_start = time.perf_counter()
-                    roi_mzmin_mzmax_map = file_to_roi_mapping.get(fname, {})
                     if data_type == 'real':
                         mz_vals = (node_features[:, 0] * 1000 + node_features[:, 6]).detach().cpu().numpy()
                         rt_vals = (node_features[:, 1] * 1800).detach().cpu().numpy()
@@ -485,7 +505,7 @@ def main(args):
                             'rtmax': float(rtmax_v) if not np.isnan(rtmax_v) else float(rt_v),
                             'into': float(into_v),
                             'maxo': float(maxo_v) if not np.isnan(maxo_v) else float(into_v),
-                            'sample': file_to_sample_idx[fname],
+                            'sample': sample_idx,
                             'file_name': fname,
                             'component_id': component_id,
                             'roi_id': int(roi),
@@ -509,15 +529,10 @@ def main(args):
                         n_meta_rows += 1
                     t_metadata += time.perf_counter() - meta_start
 
-                done = i + 1
-                if done % assembly_log_every == 0 or done == total_files:
-                    elapsed = time.time() - assembly_start
-                    rate = done / max(elapsed, 1e-9)
-                    remaining = (total_files - done) / max(rate, 1e-9)
-                    pct = done / total_files * 100
-                    print(f"[assembly] {pct:.0f}% ({done}/{total_files}) | "
-                        f"{rate:.0f} rows/s | elapsed {elapsed:.1f}s | eta {remaining:.1f}s")
-                        
+            print(f"[predict] {fname}: {len(graphs)} components written (file {n_files} of {len(pt_files)}) | "
+                  f"elapsed {time.time() - start_time:.1f}s", flush=True)
+            del graphs, predictions   # free this file before the next one is read
+
     finally:
         if all_probs_cm is not None:
             all_probs_cm.close()

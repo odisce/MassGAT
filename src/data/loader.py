@@ -451,7 +451,7 @@ class GraphDataset(Dataset):
     def _load_graphs(self):
         """Load all graphs from subdirectories."""
         total_skipped = 0
-        pt_files = list(self.root_path.rglob("*.pt"))
+        pt_files = sorted(self.root_path.rglob("*.pt"))   # sorted: same order, hence same split, on every file system
         print(f"Found {len(pt_files)} .pt files in {self.root_path}")
         n_files = len(pt_files)
         progress_step = max(1, n_files // 20)  # 5% steps

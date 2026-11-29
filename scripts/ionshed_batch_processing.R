@@ -358,14 +358,15 @@ main <- function() {
         args <- args[-drop]
     }
     
-    # 2. Check if running in container environment or via CLI args
-    if (file.exists("/workspace") && file.exists("/data")) {
+    # 2. Folders given on the command line; else the container defaults /data -> /output (the arguments used to be ignored
+    #    whenever /workspace and /data existed)
+    if (length(args) >= 2) {
+        input_folder <- args[1]
+        output_folder <- args[2]
+    } else if (file.exists("/workspace") && file.exists("/data")) {
         cat("Running in Singularity container environment\n")
         input_folder <- "/data"
         output_folder <- "/output"
-    } else if (length(args) >= 2) {
-        input_folder <- args[1]
-        output_folder <- args[2]
     } else {
         cat("ERROR: Missing arguments.\n")
         cat("Usage: Rscript ionshed_batch_processing.R <input_folder> <output_folder> [--force] [--cores N]\n")

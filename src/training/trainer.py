@@ -472,9 +472,10 @@ class ChroMSTrainer:
             raise ValueError("Unknown dataset type")
         return dataset
 
-    def predict(self, graphs, batch_size=64):
+    def predict(self, graphs, batch_size=64, keep_edges=True, verbose=True):
         """
         Compute predictions for a list of graphs and return probabilities.
+        keep_edges=False skips the per-graph edge lists (not used by scripts/predict.py); probabilities are unchanged.
         """
         import numpy as np
         start_time = time.time()
@@ -536,7 +537,7 @@ class ChroMSTrainer:
                     # Edge ROI pairs and probs per graph
                     edge_index_j = None
                     edge_probs_j = None
-                    if edge_index is not None and edge_probs_all is not None and batch_indices is not None and roi_values is not None:
+                    if keep_edges and edge_index is not None and edge_probs_all is not None and batch_indices is not None and roi_values is not None:
                         ei = edge_index.cpu().numpy()
                         rows = ei[0]
                         cols = ei[1]
@@ -560,5 +561,6 @@ class ChroMSTrainer:
                     }
                     graph_counter += 1
         end_time = time.time()
-        print(f'Prediction completed in {end_time - start_time:.2f} seconds for {len(graphs)} graphs.')
+        if verbose:
+            print(f'Prediction completed in {end_time - start_time:.2f} seconds for {len(graphs)} graphs.')
         return predictions
