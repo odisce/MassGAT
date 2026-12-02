@@ -803,6 +803,12 @@ def annotate_component(component_gidx_set, node_features, edge_index, edge_attr,
 
     results.sort(key=lambda x: -x['score'])
 
+    # One entry per candidate ion: its best-scored hypothesis ([M+H]+ or [M-H]- on ties, tried first)
+    best_per_candidate = {}
+    for r in results:
+        best_per_candidate.setdefault(r['candidate_gidx'], r)
+    results = list(best_per_candidate.values())
+
     if len(results) > 1:
         raw_scores = np.array([r['score'] for r in results])
         raw_scores = raw_scores - raw_scores.max()
