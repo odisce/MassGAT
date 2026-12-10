@@ -1,0 +1,28 @@
+# Parameters of the detection benchmark (TripleTOF 6600 and QE HF, Table S2).
+
+graph:
+  rt_window: 5.0
+  mz_tolerance: 0.001
+  min_signals: 8
+  eic_len: 32
+  max_component_size: 200
+
+peak_picking:
+  rttol: 5
+  ppm: 3
+  mz_res: 0.001
+  rt_res: 0.1
+  xic_rttol: 10
+
+thresholds:
+  isotope_corr: 0.6
+  adduct_corr: 0.85
+  dimer_corr: 0.85
+  isotope_37cl_ratio: 0.2
+
+model:
+  batch_size_inference: 64
+
+system:
+  random_seed: 42
+  device: auto

@@ -17,3 +17,5 @@ __pycache__/# pixi environments
 */**/*egg-info/**
 *egg-info/**
 .vscode*
+# reference values of Table 1 (benchmark/README.md)
+!benchmark/table1_reference.csv
