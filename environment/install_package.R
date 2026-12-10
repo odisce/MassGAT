@@ -24,7 +24,7 @@ if (.Platform$OS.type == "windows") {
     dependencies = "TRUE"
   )
   unzip("ionshed.zip")
-  pak::local_install_deps("ionshed", dependencies = TRUE)
+  pak::local_install_deps("ionshed", upgrade = FALSE, dependencies = TRUE)
   unlink("ionshed.zip")
   unlink("ionshed", recursive = TRUE)
 } else {
