@@ -40,7 +40,7 @@ Two folders are needed:
     ```
     The file `SampleA_1` (`SA1` for the QE HF) was used to train 3D-MSNet, so it is left out of every method.
 
-2. **The data folder of the archive** ([Zenodo, DOI to be added]): the ground truth of Li et al., and the outputs of the two methods that are not rerun.
+2. **The data folder of the archive** ([Zenodo, 10.5281/zenodo.25088636]): the ground truth of Li et al., and the outputs of the two methods that are not rerun.
     ```text
     data/
     ├── ground_truth/            tripletof.csv, qe_hf.csv
